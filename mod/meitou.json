@@ -1,0 +1,8 @@
+{
+  "id": "sivert.rescuer",
+  "version": "0.1.0",
+  "apiVersion": 9,
+  "gameVersion": ">=0.51.0",
+  "assemblies": ["Rescuer.dll"],
+  "entry": "Rescuer.RescuerMod"
+}
