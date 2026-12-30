@@ -72,7 +72,7 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSy
 
     void Set(World world, CharacterId who, bool on)
     {
-        if (!world.Characters.TryResolveNext(who, out int slot) || world.Characters.Cold(slot) is not { IsPlayer: true } cold || SquadRegistry(cold)) return;
+        if (!world.Characters.TryResolveNext(who, out int slot) || world.Characters.Cold(slot) is not { IsPlayer: true } cold || SquadRegistry(cold) || !Walker.Led(world, cold)) return;
         ulong id = world.LastingIds.GetOrGive(who).Value;
         if (on) _rescuers.TryAdd(id, new Rescuer());
         else if (_rescuers.Remove(id, out var gone)) Release(world, slot, cold, gone);
@@ -83,6 +83,7 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSy
 
     public void SlowWorld(World world)
     {
+        if (world.Tick % 60 == 0) Walker.Note(world);
         Test(world);
         if (Walker.Alarm) _belled = world.Tick;
         if (world.Tick % Walker.StepTicks != 0 || _rescuers.Count == 0) return;
