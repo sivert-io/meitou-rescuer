@@ -1,5 +1,5 @@
 [h1]Rescuer[/h1]
-[b]Early version.[/b] I've tested it in the game, but it hasn't been played much yet. If something is off, or you want it to work differently, leave a comment.
+[b]Early version.[/b] It's been tested in the game, but nobody has played with it for long yet. If something is off, or you want it to work differently, leave a comment.
 
 You were busy with the fight on the other side of the base. By the time you find out somebody went down, they've been bleeding for a while. So you send a medic, who runs straight into the last three raiders. Now you have two people on the ground.
 
