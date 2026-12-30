@@ -9,6 +9,7 @@ With Rescuer, that's somebody's job. When someone goes down, your rescuer runs o
 
 [img]https://raw.githubusercontent.com/sivert-io/meitou-rescuer/main/images/re_1_running.jpg[/img]
 
+[url=https://mods.sivert.io/rescuer][img]https://raw.githubusercontent.com/sivert-io/meitou-work-manager/main/images/guide.jpg[/img][/url]
 [b]For more details, pictures and help, visit [url=https://mods.sivert.io/rescuer]mods.sivert.io/rescuer[/url][/b]
 
 [hr][/hr]
