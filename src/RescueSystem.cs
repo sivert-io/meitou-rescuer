@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text;
 using Meitou.Data.Gameplay.Ai;
+using Meitou.Data.World;
 using Meitou.Modding;
 using Meitou.Simulation;
 using Meitou.Simulation.Bodies;
@@ -20,6 +21,7 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSy
     const float Metre = 10;
     const int Second = 30, StageLimit = 100 * Second, Rest = 60 * Second;      // the longest one step may take, and how long someone they couldn't help is skipped
     const int Stuck = 10 * Second;
+    const float BedRange = 8000;    // how far away a bed can be. The game itself only looks 395 metres around them
     const int AfterBell = 3 * Second;
     const CharacterOrders Switches = CharacterOrders.AllJobsOff | CharacterOrders.Passive;
 
@@ -201,13 +203,25 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSy
         return Walker.Alarm && order.Row is TaskType.MoveCusOrdered or TaskType.UseTurret;
     }
 
-    void Order(World world, CharacterId id, CharacterCold cold, Rescuer who, TaskType row, CharacterId? target = null, Vector3 point = default)
+    void Order(World world, CharacterId id, CharacterCold cold, Rescuer who, TaskType row, CharacterId? target = null, Vector3 point = default, Fixture? bed = null)
     {
         if (cold.OrderQueue.Front is not null && who.Given is { } was && was.Row == row && was.Target == (target ?? CharacterId.None) && Mine(world, cold, who)
             && (row != TaskType.MoveCusOrdered || Walker.Flat(was.Point, point) < 100)) return;
         if (who.Given is { } last && last.Row == row && last.Target == (target ?? CharacterId.None) && row != TaskType.MoveCusOrdered && world.Tick - who.GivenAt < Second) return;     // not again and again when it's refused
         (who.Given, who.GivenAt) = ((row, target ?? CharacterId.None, point), world.Tick);
-        world.GiveOrder(id, row, target: target, point: point);
+        if (bed is not null && world.Characters.TryResolveNext(id, out int slot))
+            PlayerOrders.Give(world, slot, new OrderEntry(row, world.SystemOf<BedSystem>()!) { Site = bed.Id }, queued: false, show: false);
+        else world.GiveOrder(id, row, target: target, point: point);
+    }
+
+    // The bed the game would pick, or else the nearest free one of yours further away
+    static Fixture? BedFor(World world, int slot, int body, Vector3 at)
+    {
+        if (world.SystemOf<BedSystem>() is not { } beds || world.Characters.Cold(slot) is not { } cold) return null;
+        return beds.FindForCarrier(world, slot, body) ?? world.Fixtures.All
+            .Where(f => f.Kind == FixtureKind.Bed && f.Bed.Function == TownBuildings.BedFunction && f.Occupants.Count == 0 && f.Owner == cold.Faction
+                && !beds.Trips.Any(t => t.Bed == f.Id && t.Character != world.Characters.IdOf(slot)) && Walker.Flat(at, f.Position) < BedRange)
+            .OrderBy(f => Walker.Flat(at, f.Position)).ThenBy(f => f.Id, StringComparer.Ordinal).FirstOrDefault();
     }
 
     void Look(World world, int slot, CharacterId id, CharacterCold cold, Vector3 at, Rescuer who, IEnumerable<Rescuer> others, List<Body> hurt, List<Vector3> enemies)
@@ -242,10 +256,10 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSy
             Finish(world, slot, cold, who);
             return;
         }
-        if (world.Tick - who.Since > StageLimit && who.Step is Step.Aid or Step.Lift or Step.Carry)
+        if (world.Tick - who.Since > StageLimit && who.Step is Step.Aid or Step.Lift)
         {
             _skip[who.Patient] = world.Tick + Rest;
-            if (carrying && who.Step != Step.Carry) { Go(world, who, Step.Carry); return; }
+            if (carrying) { Go(world, who, Step.Carry); return; }
             Finish(world, slot, cold, who);
             return;
         }
@@ -266,14 +280,17 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSy
         {
             // Getting them away from here is the best thing to do, also with an enemy behind
             if (who.Step != Step.Carry) Go(world, who, Step.Carry);
-            if (world.SystemOf<BedSystem>()?.FindForCarrier(world, slot) is null)
+            var bed = world.Characters.TryResolveNext(cold.Carrying, out int load) ? BedFor(world, slot, load, at) : null;
+            if (bed is null)
             {
                 NoBed(world, who.Patient, cold);
                 if (close) Away(world, id, cold, at, who, enemies);
                 else if (cold.OrderQueue.Front is null || Mine(world, cold, who)) Order(world, id, cold, who, TaskType.PutDownObject, cold.Carrying);
                 return;
             }
-            Order(world, id, cold, who, TaskType.PutSomeoneInBed);
+            // They keep trying, so they go on by themselves once a gate opens
+            if (world.Tick - Math.Max(who.StoodAt, who.Since) > 2 * Stuck && _unreached.Add(cold.Carrying)) world.PostAll($"Rescuer: {cold.Name} can't get to a bed with {world.Characters.Cold(load)?.Name}.");
+            Order(world, id, cold, who, TaskType.PutSomeoneInBed, bed: bed);
             return;
         }
         if (who.Step == Step.Carry)
@@ -305,9 +322,9 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSy
             Order(world, id, cold, who, body.Cold.Race is { IsRobot: true } ? TaskType.FirstAidRobot : TaskType.FirstAidOrder, body.Id);
             return;
         }
-        if (body.Down && CarrySystem.CanBeLifted(body.Cold) && world.SystemOf<BedSystem>() is { } beds)
+        if (body.Down && CarrySystem.CanBeLifted(body.Cold) && world.SystemOf<BedSystem>() is not null)
         {
-            if (beds.FindForCarrier(world, slot, body.Slot) is null)
+            if (BedFor(world, slot, body.Slot, at) is null)
             {
                 NoBed(world, body.Id, body.Cold);
                 _skip[body.Id] = world.Tick + Rest;
