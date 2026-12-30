@@ -2,14 +2,20 @@
 
 # Meitou Rescuer
 
-Gives someone the job of bringing downed people home.
+Your wounded get carried to a bed.
+
+> **Early version.** I've tested it in the game, but it hasn't been played much yet. If something is off, or you want it to work differently, [open an issue](https://github.com/sivert-io/meitou-rescuer/issues).
 
 | | |
 |---|---|
-| **Tested on** | Meitou TODO |
+| **Website** | [mods.sivert.io/rescuer](https://mods.sivert.io/rescuer) |
+| **Needs** | Meitou 0.51.0 or newer |
+| **Tested on** | Meitou 0.53.0 |
 | **License** | [PolyForm Noncommercial 1.0.0](LICENSE.md) |
 
 An unofficial community mod for [Meitou](https://github.com/VlcekM/MeitouClient), the open-source Kenshi client. The Meitou team didn't make it and doesn't endorse it.
+
+![Two people running along the wall of a base](images/re_1_running.jpg)
 
 ## Install
 
@@ -41,18 +47,34 @@ Needs the .NET 11 SDK. Run `.\build.ps1`. It builds the mod and copies it to Ken
 
 ## How to use it
 
-**1. TODO first step.** TODO say where to click.
+**1. Pick a rescuer.** Right-click one of your people and choose **Make rescuer**. Somebody good at first aid is a safe choice. You can have as many as you like.
 
-![TODO what the picture shows](images/TODO.png)
+![Make rescuer in the right-click menu on Kang](images/re_2_menu.jpg)
+
+**2. Check who has the job.** Click someone, and their panel in the bottom left says **Rescuer** with On or Off. Click that line to change it.
+
+![Kang's panel says Rescuer On](images/re_3_panel.jpg)
+
+**3. Give them what they need.** They need first aid kits in your storage and a free bed at home. If there's no free bed, you get a message.
 
 ## Good to know
 
-- TODO limits, and what to do before removing the mod.
+- Work first, rescue when needed. When nobody is hurt, they do their normal work like everyone else.
+- They stay out of the fight. Rescuers keep their distance from enemies and back off if any get close. You choose how far away is safe.
+- The worst off goes first. If several people are down, they start with the one who needs it the most.
+- They get their own first aid kits. When they run out, they take more from your storage.
+- You're still in charge. Give a rescuer an order yourself, and they do that first.
+- It needs the Meitou interface, not the classic one.
+- They start with a safe distance of 30 metres and go up to 300 metres to get someone. You can change both in the game's mod settings.
+- They also treat people who are hurt but can still walk. You can turn that off.
+- It works together with my Alarm Bell mod.
+- They're careful, but an enemy can still catch them.
 
 ## Something not working?
 
 - Check that the mod is on in the launcher, and that you started with **Main menu**, not **Continue**.
-- TODO the button or menu people won't find, and what it needs before it shows.
+- Is your rescuer only standing there? There may be an enemy close to the wounded. They go in when it's clear, or when you set a shorter **Safe distance**.
+- Do you get a message that they can't get to someone? There's a locked gate or a cliff in the way.
 - Still stuck? [Open an issue](https://github.com/sivert-io/meitou-rescuer/issues) with your Meitou version and what you see. A screenshot helps a lot.
 
 <details>
@@ -69,7 +91,7 @@ Needs the .NET 11 SDK. Run `.\build.ps1`. It builds the mod and copies it to Ken
 
 ## My other mods
 
-Each mod works on its own. [Get them all in one collection.](https://steamcommunity.com/sharedfiles/filedetails/?id=3861093187)
+Each mod works on its own. [Get them all in one collection.](https://steamcommunity.com/sharedfiles/filedetails/?id=3861093187) Or see them all at [mods.sivert.io](https://mods.sivert.io).
 
 [![Meitou Work Manager](https://raw.githubusercontent.com/sivert-io/meitou-work-manager/main/images/banner.jpg)](https://github.com/sivert-io/meitou-work-manager)
 
