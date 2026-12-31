@@ -16,7 +16,7 @@ using Meitou.Simulation.Population;
 namespace Rescuer;
 
 // Looks who's down, sends a rescuer for the one closest to dying, and keeps the rescuers away from enemies
-sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSystem, IModSaveData, IWorldReady, IPausedCommandHandler
+sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSystem, IModSaveData, IWorldReady, IPausedCommandHandler, ISnapshotSource
 {
     const float Metre = 10;
     const int Second = 30, StageLimit = 100 * Second, Rest = 60 * Second;      // the longest one step may take, and how long someone they couldn't help is skipped
@@ -53,6 +53,11 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSy
     readonly Dictionary<CharacterId, long> _skip = [];      // people nobody could help, until this tick
     readonly HashSet<CharacterId> _noBed = [], _unreached = [];     // who the player has been told about
     long _belled = long.MinValue / 2;
+
+    object? ISnapshotSource.Publish(World world) => Coop<(IReadOnlyDictionary<ulong, string> Rescuers, IReadOnlySet<CharacterId> OnTheirOwn)>.Send((Published, Walker.OnTheirOwn));
+
+    // On a player's side of a shared game
+    internal static void Receive(WorldSnapshot snapshot) => Coop<(IReadOnlyDictionary<ulong, string> Rescuers, IReadOnlySet<CharacterId> OnTheirOwn)>.Receive(snapshot, got => (Published, Walker.OnTheirOwn) = got);
 
     public void Ready(World world, bool fromSave)
     {
