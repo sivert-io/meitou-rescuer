@@ -115,6 +115,11 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : IModSav
         var hurt = Hurt(world);
         var enemies = Enemies(world, team.ConvertAll(t => (t.Slot, t.Cold, t.At)), hurt);
 
+        // The bell has stopped and put its switches back. What's left of them are their own
+        if (!Walker.Alarm)
+            foreach (var t in team)
+                if (t.Who is { FromBell: true, Before: { } bell }) (t.Who.Before, t.Who.FromBell) = (t.Cold.Orders & bell, false);
+
         foreach (var t in team) Look(world, t.Slot, t.Id, t.Cold, t.At, t.Who, team.Select(o => o.Who).Where(o => o != t.Who), hurt, enemies);
         if (world.Tick % 300 == 0)
             foreach (var h in hurt)
@@ -129,19 +134,28 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : IModSav
             for (int i = 0; i < team.Count; i++)
             {
                 var t = team[i];
-                if (t.Who.Step != Step.None || !Able(t.Cold) || !Mine(world, t.Cold, t.Who, orNothing: true) || Walker.Flat(t.At, body.At) > reach) continue;
-                if (!body.Down && (t.Cold.InCombat || !HasKit(t.Cold, body.Cold) || enemies.Exists(e => Walker.Flat(e, t.At) < 2 * Safe))) continue;
+                if (t.Who.Step != Step.None || !Able(t.Cold) || !t.Cold.Carrying.IsNone || !Mine(world, t.Cold, t.Who, orNothing: true) || Walker.Flat(t.At, body.At) > reach) continue;
+                if (!(body.Down && CanLift(t.Cold)) && !(body.Aid && CanAid(t.Cold) && HasKit(t.Cold, body.Cold))) continue;
+                if (!body.Down && (t.Cold.InCombat || enemies.Exists(e => Walker.Flat(e, t.At) < 2 * Safe))) continue;
                 if (body.Id == t.Id && body.Down) continue;
                 if (best < 0 || Walker.Flat(t.At, body.At) < Walker.Flat(team[best].At, body.At)) best = i;
             }
             if (best < 0) continue;
             var (slot, id, cold, at, chosen) = team[best];
+            chosen.Fetch?.Stop(world, slot, cold);
             (chosen.Patient, chosen.Fetch) = (body.Id, null);
             Go(world, chosen, Step.Wait);
             Look(world, slot, id, cold, at, chosen, team.Select(o => o.Who).Where(o => o != chosen), hurt, enemies);
         }
-        if (hurt.Count == 0 && RescuerMod.Settings.Fetch)
-            foreach (var t in team) if (t.Who.Step == Step.None) FetchKit(world, t.Slot, t.Cold, t.At, t.Who);
+        if (RescuerMod.Settings.Fetch)
+            foreach (var t in team)
+                if (t.Who.Step != Step.None) continue;
+                else if (enemies.Count == 0) FetchKit(world, t.Slot, t.Cold, t.At, t.Who);
+                else if (t.Who.Fetch is { } walk)
+                {
+                    walk.Stop(world, t.Slot, t.Cold);
+                    t.Who.Fetch = null;
+                }
         if (world.Tick % (10 * Second) == 0)
         {
             foreach (var (id, until) in _skip.ToList()) if (until < world.Tick) _skip.Remove(id);
@@ -154,6 +168,11 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : IModSav
     static float Safe => RescuerMod.Settings.Safe * Metre;
 
     static bool Able(CharacterCold cold) => cold.Medical is { Incapacitated: false, Crawling: false } && cold.InSomething == HeldState.None && cold.CarriedBy.IsNone;
+
+    // It takes the left arm to carry someone, and any arm to bandage them
+    static bool CanLift(CharacterCold cold) => cold.Medical is { } med && CarrySystem.LeftArmUsable(med);
+
+    static bool CanAid(CharacterCold cold) => cold.Medical is { } med && (med.ArmWorks(left: true) || med.ArmWorks(left: false));
 
     // ---- Who needs help, and who's dangerous
 
@@ -220,7 +239,8 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : IModSav
     // Whether what they're ordered to do is the mod's. An order from the player goes first, except that the alarm bell's orders don't
     static bool Mine(World world, CharacterCold cold, Rescuer who, bool orNothing = false)
     {
-        if (cold.OrderQueue.Front is not { } order) return orNothing;
+        if (cold.OrderQueue.Front is not { } order) return orNothing && !Walker.Ordered(cold);
+        if (Walker.Walked(cold)) return true;       // a walk of one of my mods can wait
         if (who.Given is { } given && order.Row == given.Row && order.Target == given.Target && (given.Row != TaskType.MoveCusOrdered || Vector3.Distance(order.Point, given.Point) < 1)) return true;
         return Walker.Alarm && order.Row is TaskType.MoveCusOrdered or TaskType.UseTurret;
     }
@@ -248,6 +268,12 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : IModSav
 
     void Look(World world, int slot, CharacterId id, CharacterCold cold, Vector3 at, Rescuer who, IEnumerable<Rescuer> others, List<Body> hurt, List<Vector3> enemies)
     {
+        // A save from the middle of a rescue: they still have someone on their shoulder
+        if (who is { Step: Step.None, Before: not null } && !cold.Carrying.IsNone && Able(cold) && Mine(world, cold, who, orNothing: true) && hurt.Exists(h => h.Id == cold.Carrying))
+        {
+            who.Patient = cold.Carrying;
+            Go(world, who, Step.Carry);
+        }
         if (who.Step == Step.None)
         {
             // Nobody to rescue: they do their normal work, and stand back while there's an enemy around
@@ -305,7 +331,7 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : IModSav
             var bed = world.Characters.TryResolveNext(cold.Carrying, out int load) ? BedFor(world, slot, load, at) : null;
             if (bed is null)
             {
-                NoBed(world, who.Patient, cold);
+                NoBed(world, cold.Carrying, world.Characters.TryResolveNext(cold.Carrying, out int held) && world.Characters.Cold(held) is { } hurtOne ? hurtOne : cold);
                 if (close) Away(world, id, cold, at, who, enemies);
                 else if (cold.OrderQueue.Front is null || Mine(world, cold, who)) Order(world, id, cold, who, TaskType.PutDownObject, cold.Carrying);
                 return;
@@ -338,13 +364,13 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : IModSav
         }
         // Someone worse off nearby goes first while nothing has been done yet
         bool kit = HasKit(cold, body.Cold);
-        if (body.Aid && kit)
+        if (body.Aid && kit && CanAid(cold))
         {
             if (who.Step != Step.Aid) Go(world, who, Step.Aid);
             Order(world, id, cold, who, body.Cold.Race is { IsRobot: true } ? TaskType.FirstAidRobot : TaskType.FirstAidOrder, body.Id);
             return;
         }
-        if (body.Down && CarrySystem.CanBeLifted(body.Cold) && world.SystemOf<BedSystem>() is not null)
+        if (body.Down && CanLift(cold) && CarrySystem.CanBeLifted(body.Cold) && world.SystemOf<BedSystem>() is not null)
         {
             if (BedFor(world, slot, body.Slot, at) is null)
             {
@@ -423,7 +449,6 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : IModSav
         if (cold.OrderQueue.Front is not null && who.Given is not null && Mine(world, cold, who) && !Walker.Alarm) PlayerOrders.Stop(world, slot, cold);
         (who.Step, who.Given, who.Fetch) = (Step.None, null, null);
         if (who.Before is not { } before || !who.FromBell && world.Tick - _belled < AfterBell) return;
-        if (who.FromBell && !Walker.Alarm) before = CharacterOrders.None;
         cold.Orders = cold.Orders & ~Switches | before;
         who.Before = null;
     }
@@ -438,7 +463,7 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : IModSav
     {
         if (who.Fetch is null)
         {
-            if (world.Tick < who.NextFetch || Kit(cold, ItemInfo.FirstAidKitFunction) || Walker.Alarm || !Walker.Free(cold) || cold.OrderQueue.Front is not null) return;
+            if (world.Tick < who.NextFetch || Kit(cold, ItemInfo.FirstAidKitFunction) || Walker.Alarm || !Walker.Free(cold) || Walker.Ordered(cold)) return;
             who.NextFetch = world.Tick + Rest;
             who.Chest = null;
             float best = 2500;
@@ -446,7 +471,7 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : IModSav
             {
                 if (machine is not { Data.IsStorage: true, ShopStock: false, Storage: { } storage } || world.Buildings.Find(machine.Site) is not { Complete: true, Destroyed: false } site || site.Owner != Clan.Faction) continue;
                 float far = Walker.Flat(site.Position, at);
-                if (far < best && storage.Items.Exists(IsKit)) (best, who.Chest) = (far, site.Id);
+                if (far < best && storage.Items.Exists(i => IsKit(i) && cold.Inventory!.HasRoomFor(i))) (best, who.Chest) = (far, site.Id);
             }
             if (who.Chest is null) return;
             who.Fetch = new Walker();
@@ -466,6 +491,7 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : IModSav
                 if (!cold.Inventory!.Add(kit)) kit.Section = section;
                 else
                 {
+                    _skip.Clear();      // now they can help whoever needed a kit
                     if (population?.Data is { } data) CharacterRefresh.Refresh(data, cold, CharacterRefreshKind.Equipment);
                     break;
                 }
@@ -525,8 +551,10 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : IModSav
     void Test(World world)
     {
         if (TestTeam == 0 || _tested) return;
-        _tested = true;
-        foreach (var p in Walker.People(world).Take(TestTeam).ToList()) Set(world, p.Id, true);
+        var people = Walker.People(world).Take(TestTeam).ToList();
+        foreach (var p in people) Set(world, p.Id, true);
+        _tested = _rescuers.Count > 0;      // on a server they come with their player
+        if (_tested) Log(world, $"clan {Clan.Faction}: {string.Join(", ", people.Select(p => p.Cold.Name))}, {_rescuers.Count} rescuers");
     }
 
     void Log(World world, string text)
