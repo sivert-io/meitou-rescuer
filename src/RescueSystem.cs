@@ -15,8 +15,14 @@ using Meitou.Simulation.Population;
 
 namespace Rescuer;
 
+// One simulation side for each clan
+sealed class RescueClans(Func<RescueSystem> make) : PerClan<(IReadOnlyDictionary<ulong, string> Rescuers, IReadOnlySet<CharacterId> OnTheirOwn)>(make), IModSaveData, IPausedCommandHandler
+{
+    protected override object Send(List<(int Clan, (IReadOnlyDictionary<ulong, string> Rescuers, IReadOnlySet<CharacterId> OnTheirOwn) View)> all) => Coop<(IReadOnlyDictionary<ulong, string> Rescuers, IReadOnlySet<CharacterId> OnTheirOwn)>.Send(all);
+}
+
 // Looks who's down, sends a rescuer for the one closest to dying, and keeps the rescuers away from enemies
-sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSystem, IModSaveData, IWorldReady, IPausedCommandHandler, ISnapshotSource
+sealed class RescueSystem(PopulationSystem? population, string folder) : IModSaveData, IClanBrain<(IReadOnlyDictionary<ulong, string> Rescuers, IReadOnlySet<CharacterId> OnTheirOwn)>
 {
     const float Metre = 10;
     const int Second = 30, StageLimit = 100 * Second, Rest = 60 * Second;      // the longest one step may take, and how long someone they couldn't help is skipped
@@ -54,10 +60,20 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSy
     readonly HashSet<CharacterId> _noBed = [], _unreached = [];     // who the player has been told about
     long _belled = long.MinValue / 2;
 
-    object? ISnapshotSource.Publish(World world) => Coop<(IReadOnlyDictionary<ulong, string> Rescuers, IReadOnlySet<CharacterId> OnTheirOwn)>.Send((Published, Walker.OnTheirOwn));
+    public (IReadOnlyDictionary<ulong, string> Rescuers, IReadOnlySet<CharacterId> OnTheirOwn) Shown => (Published, Walker.OnTheirOwn);
+
+    object IClanBrain<(IReadOnlyDictionary<ulong, string> Rescuers, IReadOnlySet<CharacterId> OnTheirOwn)>.Blank => ((IReadOnlyDictionary<ulong, string> Rescuers, IReadOnlySet<CharacterId> OnTheirOwn))(new Dictionary<ulong, string>(), new HashSet<CharacterId>());
+
+    object IClanBrain<(IReadOnlyDictionary<ulong, string> Rescuers, IReadOnlySet<CharacterId> OnTheirOwn)>.Screen
+    {
+        get => Shown;
+        set => Put(((IReadOnlyDictionary<ulong, string> Rescuers, IReadOnlySet<CharacterId> OnTheirOwn))value);
+    }
 
     // On a player's side of a shared game
-    internal static void Receive(WorldSnapshot snapshot) => Coop<(IReadOnlyDictionary<ulong, string> Rescuers, IReadOnlySet<CharacterId> OnTheirOwn)>.Receive(snapshot, got => (Published, Walker.OnTheirOwn) = got);
+    internal static void Receive(WorldSnapshot snapshot) => Coop<(IReadOnlyDictionary<ulong, string> Rescuers, IReadOnlySet<CharacterId> OnTheirOwn)>.Receive(snapshot, Put);
+
+    static void Put((IReadOnlyDictionary<ulong, string> Rescuers, IReadOnlySet<CharacterId> OnTheirOwn) got) => (Published, Walker.OnTheirOwn) = got;
 
     public void Ready(World world, bool fromSave)
     {
@@ -77,7 +93,7 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSy
 
     void Set(World world, CharacterId who, bool on)
     {
-        if (!world.Characters.TryResolveNext(who, out int slot) || world.Characters.Cold(slot) is not { IsPlayer: true } cold || SquadRegistry(cold) || !Walker.Led(world, cold)) return;
+        if (!world.Characters.TryResolveNext(who, out int slot) || Clan.Ours(world, slot) is not { IsPlayer: true } cold || SquadRegistry(cold) || !Walker.Led(world, cold)) return;
         ulong id = world.LastingIds.GetOrGive(who).Value;
         if (on) _rescuers.TryAdd(id, new Rescuer());
         else if (_rescuers.Remove(id, out var gone)) Release(world, slot, cold, gone);
@@ -147,7 +163,7 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSy
         var hurt = new List<Body>();
         for (int slot = 0; slot < table.HighWater; slot++)
         {
-            if (table.Cold(slot) is not { IsPlayer: true, DiedTick: < 0, IsImprisoned: false, Race: not null, Medical: { Dead: false } med } cold || cold.Faction != world.Player.Faction) continue;
+            if (Clan.Ours(world, slot) is not { IsPlayer: true, DiedTick: < 0, IsImprisoned: false, Race: not null, Medical: { Dead: false } med } cold || cold.Faction != Clan.Faction) continue;
             bool bed = cold.InSomething == HeldState.Bed;
             bool down = (med.Incapacitated || med.Crawling) && !bed;
             bool aid = Need(world, cold) > MedicalState.AidNeedFloor;
@@ -274,7 +290,7 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSy
         if (who.Step is Step.Aid or Step.Lift && world.Tick - Math.Max(who.StoodAt, who.Since) > Stuck && Walker.Flat(at, hurt[found].At) > 60)
         {
             // On a cliff or behind a closed gate: no way there
-            if (_unreached.Add(who.Patient)) world.PostAll($"Rescuer: {cold.Name} can't get to {hurt[found].Cold.Name}.");
+            if (_unreached.Add(who.Patient)) Clan.Post(world, $"Rescuer: {cold.Name} can't get to {hurt[found].Cold.Name}.");
             _skip[who.Patient] = world.Tick + Rest;
             Finish(world, slot, cold, who);
             return;
@@ -295,7 +311,7 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSy
                 return;
             }
             // They keep trying, so they go on by themselves once a gate opens
-            if (world.Tick - Math.Max(who.StoodAt, who.Since) > 2 * Stuck && _unreached.Add(cold.Carrying)) world.PostAll($"Rescuer: {cold.Name} can't get to a bed with {world.Characters.Cold(load)?.Name}.");
+            if (world.Tick - Math.Max(who.StoodAt, who.Since) > 2 * Stuck && _unreached.Add(cold.Carrying)) Clan.Post(world, $"Rescuer: {cold.Name} can't get to a bed with {world.Characters.Cold(load)?.Name}.");
             Order(world, id, cold, who, TaskType.PutSomeoneInBed, bed: bed);
             return;
         }
@@ -347,7 +363,7 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSy
 
     void NoBed(World world, CharacterId patient, CharacterCold cold)
     {
-        if (_noBed.Add(patient)) world.PostAll($"Rescuer: there's no free bed for {cold.Name}.");
+        if (_noBed.Add(patient)) Clan.Post(world, $"Rescuer: there's no free bed for {cold.Name}.");
     }
 
     // Closer to the one who's down, but not too close to the enemies there
@@ -428,7 +444,7 @@ sealed class RescueSystem(PopulationSystem? population, string folder) : ITickSy
             float best = 2500;
             foreach (var machine in world.Machines.All)
             {
-                if (machine is not { Data.IsStorage: true, ShopStock: false, Storage: { } storage } || world.Buildings.Find(machine.Site) is not { Complete: true, Destroyed: false } site || site.Owner != world.Player.Faction) continue;
+                if (machine is not { Data.IsStorage: true, ShopStock: false, Storage: { } storage } || world.Buildings.Find(machine.Site) is not { Complete: true, Destroyed: false } site || site.Owner != Clan.Faction) continue;
                 float far = Walker.Flat(site.Position, at);
                 if (far < best && storage.Items.Exists(IsKit)) (best, who.Chest) = (far, site.Id);
             }

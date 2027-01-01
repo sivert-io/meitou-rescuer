@@ -15,7 +15,11 @@ public sealed class RescuerMod : IMod
         context.AddSettings(Settings);
         context.RegisterCommand("rescuer.set", new RescuerCodec());
         context.RegisterSnapshotExtra("rescuer.view", new SharedCodec<(IReadOnlyDictionary<ulong, string> Rescuers, IReadOnlySet<CharacterId> OnTheirOwn)>());
-        context.AddSystem("rescuer", build => new RescueSystem(build.Find<PopulationSystem>(), context.Folder), SystemAnchor.End);
+        context.AddSystem("rescuer", build =>
+        {
+            var population = build.Find<PopulationSystem>();
+            return new RescueClans(() => new RescueSystem(population, context.Folder));
+        }, SystemAnchor.End);
         context.AddFrame(frame => RescueSystem.Receive(frame.Snapshot));
         context.AddUi(new RescuerUi());
     }

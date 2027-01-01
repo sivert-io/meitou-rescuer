@@ -13,13 +13,13 @@ sealed class RescuerUi : IUiExtension
         registration.AddMenuVerbs(context =>
         {
             if (context.Target.Kind != UiMenuTargetKind.Character || context.Target.Character is not { IsPlayer: true, Imprisoned: false, Animal: false } person) return [];
-            if (person.Body is { Dead: true } || Walker.OnTheirOwn.Contains(person.Id)) return [];
+            if (person.Body is { Dead: true } || Coop.Theirs(person) || Walker.OnTheirOwn.Contains(person.Id)) return [];
             bool on = RescueSystem.Published.ContainsKey(person.LastingId.Value);
             return [new UiMenuVerb(on ? "Stop being rescuer" : "Make rescuer", () => context.Enqueue(new RescuerCommand(person.Id, !on) { Tick = context.Tick }))];
         });
         registration.AddCharacterPanelLines(context =>
         {
-            if (context.Character is not { IsPlayer: true, Imprisoned: false, Animal: false } person || Walker.OnTheirOwn.Contains(person.Id)) return [];
+            if (context.Character is not { IsPlayer: true, Imprisoned: false, Animal: false } person || Coop.Theirs(person) || Walker.OnTheirOwn.Contains(person.Id)) return [];
             // Someone from before the mod may have no lasting id yet. The command gives them one
             bool on = RescueSystem.Published.TryGetValue(person.LastingId.Value, out string? doing);
             return [new UiCharacterLine("Rescuer", on ? doing! : "Off", null,
